@@ -155,6 +155,13 @@ var     localized string    AdminSpawnedVehicleText;
 // Deleted when the player dies so that the player doesn't keep talking after death.
 var     ROVoiceMessageEffect VoiceMessageEffect;
 
+// Testing v1 for molotov functionality-az
+var bool bProjectileFire; // Fire caused by a projectile
+var float InitialFireDamage; // Initial damage caused by the projectile
+var float BonfireDamage; // Damage caused by the projectile fire
+var float TotalBurnTime; // Total time the pawn should be on fire from the projectile
+var float ProjectileFireTime; // Time when the projectile fire started
+
 replication
 {
     // Variables the server will replicate to clients when this actor is 1st replicated
@@ -1565,7 +1572,7 @@ function TakeDamage(int Damage, Pawn InstigatedBy, Vector HitLocation, Vector Mo
 
         SetLimping(FMin(ActualDamage / 5.0, 10.0));
     }
-    else if (DamageType.Name == 'DHBurningDamageType' || DamageType.Name == 'DamTypeVehicleExplosion' || DamageType.Name == 'DHShellSmokeWPDamageType')
+    else if (DamageType.Name == 'DHBurningDamageType'|| DamageType.Name == 'DamTypeVehicleExplosion' || DamageType.Name == 'DHShellSmokeWPDamageType')
     {
         if (ActualDamage <= 0 && bOnFire)
         {
@@ -7442,6 +7449,32 @@ simulated function ClientExitATRotation()
 
         Controller.SwitchToBestWeapon();
     }
+}
+
+function Timer()
+{
+    if (bProjectileFire)
+    {
+        // Calculate the bonfire damage
+        // I had it working for a brief moment in time but an uncaught edit broke it again and i am not happy. burndamagetype still causes bOnFire regardless
+        BonfireDamage = InitialFireDamage * (1 - (Level.TimeSeconds - ProjectileFireTime) / TotalBurnTime);
+        TakeDamage(BonfireDamage, none, Location, vect(0.0, 0.0, 0.0), class'DHBurningDamageType');
+
+        // Check if the projectile fire has expired
+        if (Level.TimeSeconds - ProjectileFireTime >= TotalBurnTime)
+        {
+            bProjectileFire = false;
+            bOnFire = false; // Transition to generic fire state, testing for false
+        }
+    }
+}
+
+function SetProjectileFire(float Damage, float BurnTime)
+{
+    bProjectileFire = true;
+    InitialFireDamage = Damage * 0.5;
+    TotalBurnTime = BurnTime + (FRand() * 4 - 2);
+    ProjectileFireTime = Level.TimeSeconds;
 }
 
 exec function RotateAT()

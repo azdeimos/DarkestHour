@@ -568,6 +568,17 @@ simulated function PhysicsVolumeChange(PhysicsVolume NewVolume)
     }
 }
 
+//testing v1 for molotov damage rewrite -az
+function ProcessHit(Pawn Pawn, Vector HitLocation, Vector Momentum)
+{
+    DHPawn(Pawn).SetProjectileFire(Damage, 6.0); // Set the projectile fire
+    /*
+    DHPawn(Pawn).bProjectileFire = true; // Set the projectile fire state
+    DHPawn(Pawn).InitialFireDamage = Damage; // Set the initial fire damage
+    DHPawn(Pawn).TotalBurnTime = 10.0; // Set the total burn time
+    */
+}
+
 defaultproperties
 {
     bNetTemporary=false
@@ -575,8 +586,8 @@ defaultproperties
     LifeSpan=30.0
 
     // damage
-    Damage=80.0
-    DamageRadius=150.0
+    Damage=25.0
+    DamageRadius=120.0
     MyDamageType=class'DHBurningDamageType'
 
     // physics
