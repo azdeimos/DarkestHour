@@ -133,3 +133,7 @@ System/libsteam_api.so
 System/MSVCP71.DLL
 System/openal.so
 System/redorchestra-bin
+*.fx
+*.fxh
+*.py
+/System/reshade-shaders
