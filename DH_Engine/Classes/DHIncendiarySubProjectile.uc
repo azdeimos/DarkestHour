@@ -2,7 +2,6 @@
 // Darkest Hour: Europe '44-'45
 // Darklight Games (c) 2008-2019
 //==============================================================================
-//
 
 class DHIncendiarySubProjectile extends DHProjectile;
 
@@ -502,6 +501,10 @@ simulated function ProcessTouch(Actor Other, Vector HitLocation)
     HitWall(hitNormal, Other);
 }
 
+/*
+sidelining this for testing v2 with new timer logic -az
+will probably remove timer alltogether in v3 to avoid performance and hijacking
+
 function Timer ()
 {
     HurtRadius(Damage,
@@ -509,6 +512,44 @@ function Timer ()
                MyDamageType,
                0,
                Location);
+}
+*/
+
+// testing v2, inserting new timer logic for fire patches -az
+function Timer()
+{
+    local Pawn Victim;
+    local float DamageScale, PatchDamage, StackMultiplier;
+
+    PatchDamage = Damage; // patch uses local damage variable
+
+    foreach CollidingActors(class'Pawn', Victim, DamageRadius, Location)
+    {
+        // changed to stacking 
+        if (DHPawn(Victim) != none)
+        {
+            DHPawn(Victim).MolotovPatchesHitsTick++;
+            StackMultiplier = 1.0;
+            if (DHPawn(Victim).MolotovPatchesHitsTick > 1)
+            {
+                StackMultiplier = 0.5 ** (DHPawn(Victim).MolotovPatchesHitsTick - 1);
+            }
+        }
+        else
+        {
+            StackMultiplier = 1.0;
+        }
+
+        DamageScale = 1.0 - FMax(0.0, (VSize(Victim.Location - Location) - Victim.CollisionRadius) / DamageRadius);
+        Victim.TakeDamage(PatchDamage * DamageScale * StackMultiplier, Instigator, Victim.Location, vect(0,0,0), class'DHMolotovFirePatchDamageType');
+
+        // chance to ignite if not on fire, to be changed to chance/damage incurred
+        if (DHPawn(Victim) != none && !DHPawn(Victim).bMolotovOnFire && !DHPawn(Victim).bOnFire && FRand() < 0.2) // 20% chance per tick
+        {
+            DHPawn(Victim).IgniteFromMolotov(InstigatorController, 4.0 + FRand()*2.0); // 4-6s
+        }
+    }
+    SetTimer(1.0, false); // stopping after 1s to avoid overrun
 }
 
 // Modified to fix UT2004 bug affecting non-owning net players in any vehicle with bPCRelativeFPRotation (nearly all), often causing effects to be skipped
@@ -568,16 +609,14 @@ simulated function PhysicsVolumeChange(PhysicsVolume NewVolume)
     }
 }
 
-//testing v1 for molotov damage rewrite -az
-function ProcessHit(Pawn Pawn, Vector HitLocation, Vector Momentum)
+// testing v1 for molotov damage rewrite -az
+// delete this for v3 wont come back
+/*function ProcessHit(Pawn Pawn, Vector HitLocation, Vector Momentum)
 {
     DHPawn(Pawn).SetProjectileFire(Damage, 6.0); // Set the projectile fire
-    /*
-    DHPawn(Pawn).bProjectileFire = true; // Set the projectile fire state
-    DHPawn(Pawn).InitialFireDamage = Damage; // Set the initial fire damage
-    DHPawn(Pawn).TotalBurnTime = 10.0; // Set the total burn time
-    */
+   
 }
+*/
 
 defaultproperties
 {
@@ -586,9 +625,10 @@ defaultproperties
     LifeSpan=30.0
 
     // damage
-    Damage=25.0
-    DamageRadius=120.0
-    MyDamageType=class'DHBurningDamageType'
+    // testing v2, new values, damage class changed to new logic to avoid bOnFire shenanigans
+    Damage=20.0
+    DamageRadius=100.0
+    MyDamageType=class'DHMolotovFirePatchDamageType'
 
     // physics
     Physics=PHYS_Falling

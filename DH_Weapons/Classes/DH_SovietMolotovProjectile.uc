@@ -6,6 +6,45 @@
 class DH_SovietMolotovProjectile extends DHThrowableIncendiaryProjectile;
 
 
+/* 
+testing v2 new molotov functionality.
+new molotov to act like a grenade explosion for instant damage application
+
+objectives: 
+reduce multiple, simultaneous damage applications from old fire patches
+single  explosion for initial damage
+apply burn effect to pawns in the explosion radius
+burn logic will be created new to unlink from bOnFire
+to follow
+*/
+function Explode(vector HitLocation, vector HitNormal)
+{
+    local Pawn Victim;
+    local float ImpactRadius, ImpactDamage;
+    local array<Pawn> IgnitedPawns;
+    local int i;
+
+    ImpactRadius = 100.0; // small radius high damage 
+    ImpactDamage = 120.0; // initial to be the primary damage of the molotov 
+
+    // grenade-like damage application -az
+    foreach RadiusActors(class'Pawn', Victim, ImpactRadius, HitLocation)
+    {
+        Log("MolotovImpact: Applying " $ string(ImpactDamage) $ " impact damage to " $ Victim);
+        Victim.TakeDamage(ImpactDamage, Instigator, HitLocation, vect(0,0,0), class'DHMolotovImpactDamageType');
+        // ignition logic here -az
+        if (DHPawn(Victim) != none)
+        {
+            DHPawn(Victim).IgniteFromMolotov(InstigatorController, 6.0); // six second burn time for starters -az
+            IgnitedPawns[IgnitedPawns.Length] = Victim;
+        }
+    }
+
+    // calling parent class explode -az
+    Super.Explode(HitLocation, HitNormal);
+}
+
+
 
 defaultproperties
 {

@@ -156,11 +156,18 @@ var     localized string    AdminSpawnedVehicleText;
 var     ROVoiceMessageEffect VoiceMessageEffect;
 
 // Testing v1 for molotov functionality-az
-var bool bProjectileFire; // Fire caused by a projectile
-var float InitialFireDamage; // Initial damage caused by the projectile
-var float BonfireDamage; // Damage caused by the projectile fire
-var float TotalBurnTime; // Total time the pawn should be on fire from the projectile
-var float ProjectileFireTime; // Time when the projectile fire started
+// delete me for v3
+//var bool bProjectileFire; // Fire caused by a projectile
+//var float InitialFireDamage; // Initial damage caused by the projectile
+//var float BonfireDamage; // Damage caused by the projectile fire
+//var float TotalBurnTime; // Total time the pawn should be on fire from the projectile
+//var float ProjectileFireTime; // Time when the projectile fire started
+
+// Testing v2 for molotov functionality-az
+var     bool        bMolotovOnFire;
+var     float       MolotovBurnTimeLeft;
+var     int         MolotovPatchesHitsTick;
+var     float       LastMolotovBurnTick;
 
 replication
 {
@@ -374,7 +381,8 @@ simulated event SetHeadScale(float NewScale)
 simulated function Tick(float DeltaTime)
 {
     local int i;
-
+    // testing v2 insert for clamping molotov fire patch damage -az
+    MolotovPatchesHitsTick = 0;
     super.Tick(DeltaTime);
 
     // If player is on fire, cause fire damage every second & force him to drop any weapon in his hands
@@ -403,6 +411,38 @@ simulated function Tick(float DeltaTime)
         // Stop burning player effects if place is no longer on fire
         else if (bBurnFXOn)
         {
+            EndBurnFX();
+        }
+    }
+
+    // testing v2, new burn state for molotovs -az
+    // going to refactor this away from tick for v3
+    if (bMolotovOnFire)
+    {
+        MolotovBurnTimeLeft -= DeltaTime;
+        if (MolotovBurnTimeLeft > 0)
+        {
+            if (Level.TimeSeconds - LastMolotovBurnTick > 1.0)
+            {
+                TakeDamage(10, Instigator, Location, vect(0,0,0), class'DHMolotovFirePatchDamageType');
+                LastMolotovBurnTick = Level.TimeSeconds;
+            }
+            // engage burn fx (reuse bOnFire)
+            if (!bBurnFXOn)
+            {
+                StartBurnFX();
+
+                    if (Weapon != none)
+                    {
+                     BurningPlayerDropWeapon();
+                    }
+            }
+        }
+        else
+        {
+            Log("MolotovBurn: Burn ended for " $ self);
+            bMolotovOnFire = false;
+            // stop effects
             EndBurnFX();
         }
     }
@@ -7451,6 +7491,9 @@ simulated function ClientExitATRotation()
     }
 }
 
+
+/* remnants of testing v1 -az
+remove for v3
 function Timer()
 {
     if (bProjectileFire)
@@ -7476,6 +7519,18 @@ function SetProjectileFire(float Damage, float BurnTime)
     TotalBurnTime = BurnTime + (FRand() * 4 - 2);
     ProjectileFireTime = Level.TimeSeconds;
 }
+*/
+
+// testing v2, cross from dhsovietmolotovprojectile.uc
+function IgniteFromMolotov(Controller Instigator, float BurnDuration)
+{
+    if (!bMolotovOnFire)
+    {
+        bMolotovOnFire = true;
+        MolotovBurnTimeLeft = BurnDuration;
+    }
+}
+
 
 exec function RotateAT()
 {
