@@ -14,13 +14,19 @@ var private Actor       FlameInstance;
 var     byte            ThrowerTeam;      // the team number of the person that threw this projectile
 var     AvoidMarker     Fear;             // scares the bots away from this
 
+var     int             BurnTicksRemaining; // ticks of burn damage left to apply
+var     bool            bTimerActive; 
+
 simulated function PostBeginPlay()
 {
     super.PostBeginPlay();
 
     if (Role == ROLE_Authority)
     {
-        SetTimer(1.0, true);
+        //SetTimer(1.0, true);
+        //v3 removing timer remnants
+        BurnTicksRemaining = 30; // 30 seconds of burning
+        SetTimer(1.0, false); // start timer
     }
 
     if (Level.NetMode != NM_DedicatedServer)
@@ -28,7 +34,6 @@ simulated function PostBeginPlay()
         FlameInstance = Spawn(FlameEffect);//,,, Location, rotator(vect(0,0,1)));
         FlameInstance.SetBase(self);
         FlameInstance.SetRelativeLocation(vect(0, 0, 0));
-
         bDynamicLight = true;
     }
     else
@@ -42,8 +47,12 @@ simulated function PostBeginPlay()
     }
 }
 
+//v3, logging for error tracking
 simulated function Destroyed()
 {
+    // clear timer befor cleanup
+    SetTimer(0, false);
+    
     if (Fear != none) Fear.Destroy();
     if (FlameInstance != none) FlameInstance.Destroy();
 
@@ -501,55 +510,98 @@ simulated function ProcessTouch(Actor Other, Vector HitLocation)
     HitWall(hitNormal, Other);
 }
 
-/*
-sidelining this for testing v2 with new timer logic -az
-will probably remove timer alltogether in v3 to avoid performance and hijacking
 
-function Timer ()
-{
-    HurtRadius(Damage,
-               DamageRadius,
-               MyDamageType,
-               0,
-               Location);
-}
-*/
-
-// testing v2, inserting new timer logic for fire patches -az
 function Timer()
 {
     local Pawn Victim;
-    local float DamageScale, PatchDamage, StackMultiplier;
+    local float DamageScale, PatchDamage, PatchBurnDamage;
+    local float BurnDuration, DamageMultiplier;
+    local int VictimCount;
 
-    PatchDamage = Damage; // patch uses local damage variable
+    // !! If timer is already active, exit
+    if (bTimerActive)
+    {
+        return;
+    }
+    
+    bTimerActive = true;
 
+    // check if we should still be burning
+    if (BurnTicksRemaining <= 0)
+    {
+        Destroy();
+        return;
+    }
+
+    PatchDamage = Damage;
+    VictimCount = 0;
+    
+    // apply damage to pawns in range
     foreach CollidingActors(class'Pawn', Victim, DamageRadius, Location)
     {
-        // changed to stacking 
+        VictimCount++;
+        
+        //Log("FIRE_PATCH: Found victim" @ Victim @ "at distance" @ VSize(Victim.Location - Location));
+
+        // calculate distance based damage scaling
+        DamageScale = 1.0 - FMax(0.0, (VSize(Victim.Location - Location) - Victim.CollisionRadius) / DamageRadius);
+        
+        // check for recent fire patch damage, time based reduction
+        DamageMultiplier = 1.0;
         if (DHPawn(Victim) != none)
         {
-            DHPawn(Victim).MolotovPatchesHitsTick++;
-            StackMultiplier = 1.0;
-            if (DHPawn(Victim).MolotovPatchesHitsTick > 1)
+           if ((Level.TimeSeconds - DHPawn(Victim).LastFirePatchDamageTime) < DHPawn(Victim).FirePatchDamageReduction)
             {
-                StackMultiplier = 0.5 ** (DHPawn(Victim).MolotovPatchesHitsTick - 1);
+                DamageMultiplier = DHPawn(Victim).FirePatchDamageMultiplier;
+                Log("FIRE_PATCH: Victim" @ Victim @ "has recent fire damage, applying" @ (DamageMultiplier * 100) @ "% damage");
             }
-        }
-        else
-        {
-            StackMultiplier = 1.0;
+            else
+            {
+                // ONLY update timer when applying FULL damage (not reduced damage)
+                DHPawn(Victim).LastFirePatchDamageTime = Level.TimeSeconds;
+                Log("FIRE_PATCH: Victim" @ Victim @ "taking full fire damage, timer reset");
+            }
+            
         }
 
-        DamageScale = 1.0 - FMax(0.0, (VSize(Victim.Location - Location) - Victim.CollisionRadius) / DamageRadius);
-        Victim.TakeDamage(PatchDamage * DamageScale * StackMultiplier, Instigator, Victim.Location, vect(0,0,0), class'DHMolotovFirePatchDamageType');
+        // calculate final damage
+        PatchBurnDamage = PatchDamage * DamageScale * DamageMultiplier;
 
-        // chance to ignite if not on fire, to be changed to chance/damage incurred
-        if (DHPawn(Victim) != none && !DHPawn(Victim).bMolotovOnFire && !DHPawn(Victim).bOnFire && FRand() < 0.2) // 20% chance per tick
+        Log("FIRE_PATCH_DAMAGE: Victim:" @ Victim @ "BaseDamage:" @ PatchDamage @ "DamageScale:" @ DamageScale @ "DamageMultiplier:" @ DamageMultiplier @ "FinalDamage:" @ PatchBurnDamage);
+
+        // apply fire patch damage
+        Victim.TakeDamage(PatchBurnDamage, Instigator, Victim.Location, vect(0,0,0), class'DHMolotovFirePatchDamageType');
+
+        Log("FIRE_PATCH_APPLIED: TakeDamage called on" @ Victim @ "for" @ PatchBurnDamage @ "damage");
+
+        // chance to ignite if not on fire (20%)
+        if (DHPawn(Victim) != none && !DHPawn(Victim).bMolotovOnFire && !DHPawn(Victim).bOnFire && FRand() < 0.2)
         {
-            DHPawn(Victim).IgniteFromMolotov(InstigatorController, 4.0 + FRand()*2.0); // 4-6s
+            BurnDuration = 4.0 + FRand()*2.0;
+            //Log("FIRE_PATCH_IGNITION: Attempting to ignite" @ Victim @ "for" @ BurnDuration @ "seconds");
+            DHPawn(Victim).IgniteFromMolotov(InstigatorController, BurnDuration, PatchBurnDamage);
+        }
+        else if (DHPawn(Victim) != none)
+        {
+            //Log("FIRE_PATCH_NO_IGNITION: Victim" @ Victim @ "already burning or ignition failed");
         }
     }
-    SetTimer(1.0, false); // stopping after 1s to avoid overrun
+
+    //Log("FIRE_PATCH_TIMER: Processed" @ VictimCount @ "victims");
+
+    // decrement ticks and set next timer
+    BurnTicksRemaining--;
+    
+    if (BurnTicksRemaining > 0)
+    {
+        SetTimer(1.0, false);
+    }
+    else
+    {
+        Destroy();
+    }
+    
+    bTimerActive = false;
 }
 
 // Modified to fix UT2004 bug affecting non-owning net players in any vehicle with bPCRelativeFPRotation (nearly all), often causing effects to be skipped
@@ -608,15 +660,6 @@ simulated function PhysicsVolumeChange(PhysicsVolume NewVolume)
         self.Destroy();
     }
 }
-
-// testing v1 for molotov damage rewrite -az
-// delete this for v3 wont come back
-/*function ProcessHit(Pawn Pawn, Vector HitLocation, Vector Momentum)
-{
-    DHPawn(Pawn).SetProjectileFire(Damage, 6.0); // Set the projectile fire
-   
-}
-*/
 
 defaultproperties
 {

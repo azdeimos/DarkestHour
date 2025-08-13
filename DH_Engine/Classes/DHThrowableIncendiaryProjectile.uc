@@ -631,7 +631,7 @@ defaultproperties
 
     // FX
     SubProjectileClass=class'DH_Engine.DHIncendiarySubProjectile'
-    SubProjectilesAmount=20
+    SubProjectilesAmount=15
     ExplodeEffectClass=none
     WaterSplashEffect=class'ROEffects.ROBulletHitWaterEffect'
     // ProjectileTrailEffect=class'DH_Effects.DHMolotovCoctailTrail'

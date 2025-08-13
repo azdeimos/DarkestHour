@@ -155,19 +155,18 @@ var     localized string    AdminSpawnedVehicleText;
 // Deleted when the player dies so that the player doesn't keep talking after death.
 var     ROVoiceMessageEffect VoiceMessageEffect;
 
-// Testing v1 for molotov functionality-az
-// delete me for v3
-//var bool bProjectileFire; // Fire caused by a projectile
-//var float InitialFireDamage; // Initial damage caused by the projectile
-//var float BonfireDamage; // Damage caused by the projectile fire
-//var float TotalBurnTime; // Total time the pawn should be on fire from the projectile
-//var float ProjectileFireTime; // Time when the projectile fire started
 
 // Testing v2 for molotov functionality-az
 var     bool        bMolotovOnFire;
 var     float       MolotovBurnTimeLeft;
-var     int         MolotovPatchesHitsTick;
-var     float       LastMolotovBurnTick;
+var     float       LastMolotovBurnTick; // check 
+// v3 accumulator 
+var     float       MolotovBurnAccumulator;
+var     float       MolotovBurnDamagePerTick; 
+// v4 damage stack reduction
+var     float       LastFirePatchDamageTime;     // time of last fire patch damage
+var     float       FirePatchDamageReduction;    // how long the damage reduction lasts
+var     float       FirePatchDamageMultiplier;   // damage multiplier for fire patch damage with reduction
 
 replication
 {
@@ -381,8 +380,6 @@ simulated event SetHeadScale(float NewScale)
 simulated function Tick(float DeltaTime)
 {
     local int i;
-    // testing v2 insert for clamping molotov fire patch damage -az
-    MolotovPatchesHitsTick = 0;
     super.Tick(DeltaTime);
 
     // If player is on fire, cause fire damage every second & force him to drop any weapon in his hands
@@ -415,36 +412,34 @@ simulated function Tick(float DeltaTime)
         }
     }
 
-    // testing v2, new burn state for molotovs -az
-    // going to refactor this away from tick for v3
+    // v3 accumulator 
     if (bMolotovOnFire)
+{
+    MolotovBurnAccumulator += DeltaTime;
+    while (MolotovBurnAccumulator >= 1.0)
     {
-        MolotovBurnTimeLeft -= DeltaTime;
-        if (MolotovBurnTimeLeft > 0)
-        {
-            if (Level.TimeSeconds - LastMolotovBurnTick > 1.0)
-            {
-                TakeDamage(10, Instigator, Location, vect(0,0,0), class'DHMolotovFirePatchDamageType');
-                LastMolotovBurnTick = Level.TimeSeconds;
-            }
-            // engage burn fx (reuse bOnFire)
-            if (!bBurnFXOn)
-            {
-                StartBurnFX();
+        MolotovBurnAccumulator -= 1.0;
+      //  Log("BURN_DAMAGE: Player" @ self @ "taking burn damage:" @ MolotovBurnDamagePerTick @ "TimeLeft:" @ MolotovBurnTimeLeft @ "Accumulator:" @ MolotovBurnAccumulator);
 
-                    if (Weapon != none)
-                    {
-                     BurningPlayerDropWeapon();
-                    }
-            }
-        }
-        else
+        TakeDamage(MolotovBurnDamagePerTick, Instigator, Location, vect(0,0,0), class'DHMolotovFirePatchDamageType');
+        MolotovBurnTimeLeft -= 1.0;
+        
+        if (MolotovBurnTimeLeft <= 0)
         {
-            Log("MolotovBurn: Burn ended for " $ self);
             bMolotovOnFire = false;
-            // stop effects
             EndBurnFX();
+        //    Log("BURN_FINISHED: Player" @ self @ "burn time expired, ending burn effects");
+            break;
         }
+    }
+    /*
+        // keep burn FX active while burning
+        if (Level.NetMode != NM_DedicatedServer && !bBurnFXOn)
+        {
+            StartBurnFX();
+            Log("BURN_FX: Restarting burn effects for" @ self);
+        }
+         */
     }
 
     if (Role == ROLE_Authority)
@@ -7492,42 +7487,47 @@ simulated function ClientExitATRotation()
 }
 
 
-/* remnants of testing v1 -az
-remove for v3
-function Timer()
+// v3, updating for accumulator 
+function IgniteFromMolotov(Controller Instigator, float BurnDuration, float PatchBurnDamage)
 {
-    if (bProjectileFire)
-    {
-        // Calculate the bonfire damage
-        // I had it working for a brief moment in time but an uncaught edit broke it again and i am not happy. burndamagetype still causes bOnFire regardless
-        BonfireDamage = InitialFireDamage * (1 - (Level.TimeSeconds - ProjectileFireTime) / TotalBurnTime);
-        TakeDamage(BonfireDamage, none, Location, vect(0.0, 0.0, 0.0), class'DHBurningDamageType');
+    local float MinBurn, MaxBurn;
 
-        // Check if the projectile fire has expired
-        if (Level.TimeSeconds - ProjectileFireTime >= TotalBurnTime)
-        {
-            bProjectileFire = false;
-            bOnFire = false; // Transition to generic fire state, testing for false
-        }
-    }
-}
+    MinBurn = 5.0;
+    MaxBurn = 20.0;
+    
+    // Log("IGNITION_ATTEMPT: Player" @ self @ "BurnDuration:" @ BurnDuration @ "PatchBurnDamage:" @ PatchBurnDamage @ "Current bMolotovOnFire:" @ bMolotovOnFire);
 
-function SetProjectileFire(float Damage, float BurnTime)
-{
-    bProjectileFire = true;
-    InitialFireDamage = Damage * 0.5;
-    TotalBurnTime = BurnTime + (FRand() * 4 - 2);
-    ProjectileFireTime = Level.TimeSeconds;
-}
-*/
-
-// testing v2, cross from dhsovietmolotovprojectile.uc
-function IgniteFromMolotov(Controller Instigator, float BurnDuration)
-{
     if (!bMolotovOnFire)
     {
         bMolotovOnFire = true;
         MolotovBurnTimeLeft = BurnDuration;
+        MolotovBurnDamagePerTick = FClamp(PatchBurnDamage * 0.5, MinBurn, MaxBurn);
+        
+       // Log("IGNITION_SUCCESS: Player" @ self @ "ignited! BurnTimeLeft:" @ MolotovBurnTimeLeft @ "DamagePerTick:" @ MolotovBurnDamagePerTick);
+        
+        // Start FX ONCE when ignited
+        if (Level.NetMode != NM_DedicatedServer)
+        {
+            if (!bBurnFXOn)
+            {
+                StartBurnFX();
+              //  Log("IGNITION_FX: Started burn effects for" @ self);
+            }
+            else
+            {
+               // Log("IGNITION_FX: Burn effects already active for" @ self);
+            }
+        }
+        
+        if (Weapon != none)
+        {
+            BurningPlayerDropWeapon();
+           // Log("IGNITION_WEAPON: Player" @ self @ "dropped weapon due to burning");
+        }
+    }
+    else
+    {
+       // Log("IGNITION_FAILED: Player" @ self @ "already burning, ignition blocked");
     }
 }
 
@@ -7767,6 +7767,10 @@ defaultproperties
     DeadBurningOverlayMaterial=Combiner'DH_FX_Tex.Fire.PlayerBurningOverlay'
     CharredOverlayMaterial=Combiner'DH_FX_Tex.Fire.PlayerCharredOverlay'
     BurnedHeadgearOverlayMaterial=Combiner'DH_FX_Tex.Fire.HeadgearBurnedOverlay'
+
+    // Molotov patch damage
+    FirePatchDamageReduction=2.0    // 2 second window
+    FirePatchDamageMultiplier=0.5   // 50% damage reduction
 
     // Third person player animations
     bShovelHangsOnLeftHip=true
