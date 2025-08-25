@@ -8,6 +8,15 @@ class DHIncendiarySubProjectile extends DHProjectile;
 var     class<Actor>    FlameEffect;
 var private Actor       FlameInstance;
 
+// v4 consolidation variables
+var float FlameEffectScale;           // scale multiplier for visual effect
+var int   ConsolidationLevel;         // how many patches this one has absorbed (1=small, 2-3=medium, 4-6=large)
+var float ConsolidationRadius;        // distance to check for other patches to absorb
+var bool  bHasConsolidated;          // prevents multiple consolidation attempts
+var int   MaxConsolidationLevel;     // maximum level a patch can reach (6)
+var float ConsolidationDelay;        // time to wait before consolidating
+var array<DHIncendiarySubProjectile> AbsorbedPatches; // references to patches we've consumed
+
 //==============================================================================
 // Variables from deprecated ROThrowableExplosiveProjectile:
 
@@ -19,21 +28,28 @@ var     bool            bTimerActive;
 
 simulated function PostBeginPlay()
 {
+    local vector RandomOffset;
+    
     super.PostBeginPlay();
 
     if (Role == ROLE_Authority)
     {
-        //SetTimer(1.0, true);
-        //v3 removing timer remnants
-        BurnTicksRemaining = 30; // 30 seconds of burning
-        SetTimer(1.0, false); // start timer
+        BurnTicksRemaining = 30;
+        
+        // increased random positioning to spread patches out more
+        RandomOffset.X = (FRand() - 0.5) * 100.0; // ±50 UU random spread (was ±30)
+        RandomOffset.Y = (FRand() - 0.5) * 100.0;
+        RandomOffset.Z = 0; // keep Z the same
+        
+        SetLocation(Location + RandomOffset);
+        
+        // longer delay for consolidation to let patches spread out
+        SetTimer(ConsolidationDelay, false);
     }
 
     if (Level.NetMode != NM_DedicatedServer)
     {
-        FlameInstance = Spawn(FlameEffect);//,,, Location, rotator(vect(0,0,1)));
-        FlameInstance.SetBase(self);
-        FlameInstance.SetRelativeLocation(vect(0, 0, 0));
+        SpawnScaledFlameEffect();
         bDynamicLight = true;
     }
     else
@@ -47,7 +63,112 @@ simulated function PostBeginPlay()
     }
 }
 
-//v3, logging for error tracking
+// new function to spawn and scale flame effects
+simulated function SpawnScaledFlameEffect()
+{
+    local float VisualScale, CrossMolotovBonus;
+    local int CrossMolotovPatches;
+    
+    FlameInstance = Spawn(FlameEffect);
+    FlameInstance.SetBase(self);
+    FlameInstance.SetRelativeLocation(vect(0, 0, 0));
+    
+    if (FlameInstance != none)
+    {
+        // check if we absorbed any cross molotov patches (indicated by extended burn time)
+        if (BurnTicksRemaining > (default.BurnTicksRemaining + (ConsolidationLevel * 4)))
+        {
+            CrossMolotovBonus = 0.20; // 20% size bonus for cross interactions
+            //Log("FIRE_CONSOLIDATION: cross visual bonus applied!");
+        }
+        else
+        {
+            CrossMolotovBonus = 0.0;
+        }
+
+        // visual scaling with cross bonus
+        if (ConsolidationLevel <= 2)
+        {
+            VisualScale = 1.0 + (ConsolidationLevel * 0.5) + CrossMolotovBonus;
+            FlameEffectScale = VisualScale;
+            // testing values, original: 0.9, 0.25
+        }
+        else if (ConsolidationLevel <= 4)
+        {
+            VisualScale = 2.0 + ((ConsolidationLevel - 2) * 0.75) + CrossMolotovBonus;
+            FlameEffectScale = VisualScale;
+             // testing values, original: 1.4, 0.3
+        }
+        else // Level 5-6
+        {
+            VisualScale = 3.5 + ((ConsolidationLevel - 4) * 1.0) + CrossMolotovBonus;
+            FlameEffectScale = VisualScale;
+             // testing values, original: 2.0, 0.4
+        }
+        
+        FlameInstance.SetDrawScale(FlameEffectScale);
+        
+        // light scaling with cross bonus
+        LightRadius = default.LightRadius * (0.7 + (FlameEffectScale * 0.3));
+        LightBrightness = default.LightBrightness * (0.7 + (FlameEffectScale * 0.3));
+        
+        if (Emitter(FlameInstance) != none)
+        {
+            ScaleEmitterEffect(Emitter(FlameInstance));
+        }
+        
+        //Log("FIRE_CONSOLIDATION: scaled flame to" @ FlameEffectScale @ "for level" @ ConsolidationLevel @ "(cross-molotov bonus:" @ CrossMolotovBonus @ ")");
+    }
+}
+
+// scale emitter particle properties
+simulated function ScaleEmitterEffect(Emitter EmitterActor)
+{
+    local int i;
+    local float ScaleMultiplier, IntensityMultiplier;
+    
+    ScaleMultiplier = FlameEffectScale;
+    
+    // extra intensity boost for medium and large patches
+    if (ConsolidationLevel >= 3)
+    {
+        IntensityMultiplier = ScaleMultiplier * 1.2; // 20% extra intensity for medium+
+    }
+    else
+    {
+        IntensityMultiplier = ScaleMultiplier;
+    }
+    
+    for (i = 0; i < EmitterActor.Emitters.Length; i++)
+    {
+        if (EmitterActor.Emitters[i] != none)
+        {
+            // scale particle size
+            EmitterActor.Emitters[i].StartSizeRange.X.Min *= ScaleMultiplier;
+            EmitterActor.Emitters[i].StartSizeRange.X.Max *= ScaleMultiplier;
+            EmitterActor.Emitters[i].StartSizeRange.Y.Min *= ScaleMultiplier;
+            EmitterActor.Emitters[i].StartSizeRange.Y.Max *= ScaleMultiplier;
+            
+            //  particle count for intensity (especially for medium/large)
+            EmitterActor.Emitters[i].ParticlesPerSecond *= IntensityMultiplier;
+            EmitterActor.Emitters[i].InitialParticlesPerSecond *= IntensityMultiplier;
+            
+            // scale velocity for more dramatic effect
+            EmitterActor.Emitters[i].StartVelocityRange.Z.Min *= ScaleMultiplier;
+            EmitterActor.Emitters[i].StartVelocityRange.Z.Max *= ScaleMultiplier;
+            
+            // scale X/Y velocity slightly for wider spread on larger patches
+            if (ConsolidationLevel >= 3)
+            {
+                EmitterActor.Emitters[i].StartVelocityRange.X.Min *= (ScaleMultiplier * 0.8);
+                EmitterActor.Emitters[i].StartVelocityRange.X.Max *= (ScaleMultiplier * 0.8);
+                EmitterActor.Emitters[i].StartVelocityRange.Y.Min *= (ScaleMultiplier * 0.8);
+                EmitterActor.Emitters[i].StartVelocityRange.Y.Max *= (ScaleMultiplier * 0.8);
+            }
+        }
+    }
+}
+
 simulated function Destroyed()
 {
     // clear timer befor cleanup
@@ -516,9 +637,15 @@ function Timer()
     local Pawn Victim;
     local float DamageScale, PatchDamage, PatchBurnDamage;
     local float BurnDuration, DamageMultiplier;
+    // victim count for logging purposes
     local int VictimCount;
+    // first call for consolidation
+    if (!bHasConsolidated)
+    {
+        ConsolidateNearbyPatches();
+        return;
+    }
 
-    // !! If timer is already active, exit
     if (bTimerActive)
     {
         return;
@@ -526,70 +653,56 @@ function Timer()
     
     bTimerActive = true;
 
-    // check if we should still be burning
     if (BurnTicksRemaining <= 0)
     {
         Destroy();
         return;
     }
 
-    PatchDamage = Damage;
+    //
+    PatchDamage = Damage; // this may now be scaled up from consolidation
     VictimCount = 0;
     
-    // apply damage to pawns in range
+    // damage application logic
     foreach CollidingActors(class'Pawn', Victim, DamageRadius, Location)
     {
         VictimCount++;
         
-        //Log("FIRE_PATCH: Found victim" @ Victim @ "at distance" @ VSize(Victim.Location - Location));
-
-        // calculate distance based damage scaling
         DamageScale = 1.0 - FMax(0.0, (VSize(Victim.Location - Location) - Victim.CollisionRadius) / DamageRadius);
         
-        // check for recent fire patch damage, time based reduction
         DamageMultiplier = 1.0;
         if (DHPawn(Victim) != none)
         {
-           if ((Level.TimeSeconds - DHPawn(Victim).LastFirePatchDamageTime) < DHPawn(Victim).FirePatchDamageReduction)
+            if ((Level.TimeSeconds - DHPawn(Victim).LastFirePatchDamageTime) < DHPawn(Victim).FirePatchDamageReduction)
             {
                 DamageMultiplier = DHPawn(Victim).FirePatchDamageMultiplier;
-                Log("FIRE_PATCH: Victim" @ Victim @ "has recent fire damage, applying" @ (DamageMultiplier * 100) @ "% damage");
+                //Log("FIRE_PATCH: Victim" @ Victim @ "has recent fire damage, applying" @ (DamageMultiplier * 100) @ "% damage");
             }
             else
             {
-                // ONLY update timer when applying FULL damage (not reduced damage)
                 DHPawn(Victim).LastFirePatchDamageTime = Level.TimeSeconds;
-                Log("FIRE_PATCH: Victim" @ Victim @ "taking full fire damage, timer reset");
+                //Log("FIRE_PATCH: Victim" @ Victim @ "taking full fire damage, timer reset");
             }
-            
         }
 
-        // calculate final damage
         PatchBurnDamage = PatchDamage * DamageScale * DamageMultiplier;
 
-        Log("FIRE_PATCH_DAMAGE: Victim:" @ Victim @ "BaseDamage:" @ PatchDamage @ "DamageScale:" @ DamageScale @ "DamageMultiplier:" @ DamageMultiplier @ "FinalDamage:" @ PatchBurnDamage);
+        // add consolidation level to logging
+        //Log("FIRE_PATCH_DAMAGE: level" @ ConsolidationLevel @ "Victim:" @ Victim @ "BaseDamage:" @ PatchDamage @ "DamageScale:" @ DamageScale @ "DamageMultiplier:" @ DamageMultiplier @ "FinalDamage:" @ PatchBurnDamage);
 
-        // apply fire patch damage
         Victim.TakeDamage(PatchBurnDamage, Instigator, Victim.Location, vect(0,0,0), class'DHMolotovFirePatchDamageType');
 
-        Log("FIRE_PATCH_APPLIED: TakeDamage called on" @ Victim @ "for" @ PatchBurnDamage @ "damage");
+        //Log("FIRE_PATCH_APPLIED: TakeDamage called on" @ Victim @ "for" @ PatchBurnDamage @ "damage");
 
-        // chance to ignite if not on fire (20%)
-        if (DHPawn(Victim) != none && !DHPawn(Victim).bMolotovOnFire && !DHPawn(Victim).bOnFire && FRand() < 0.2)
+        // ignition logic with slight modification for consolidation level
+        if (DHPawn(Victim) != none && !DHPawn(Victim).bMolotovOnFire && !DHPawn(Victim).bOnFire && 
+            FRand() < (0.15 + (ConsolidationLevel * 0.01))) // slightly higher chance for consolidated patches
         {
             BurnDuration = 4.0 + FRand()*2.0;
-            //Log("FIRE_PATCH_IGNITION: Attempting to ignite" @ Victim @ "for" @ BurnDuration @ "seconds");
             DHPawn(Victim).IgniteFromMolotov(InstigatorController, BurnDuration, PatchBurnDamage);
-        }
-        else if (DHPawn(Victim) != none)
-        {
-            //Log("FIRE_PATCH_NO_IGNITION: Victim" @ Victim @ "already burning or ignition failed");
         }
     }
 
-    //Log("FIRE_PATCH_TIMER: Processed" @ VictimCount @ "victims");
-
-    // decrement ticks and set next timer
     BurnTicksRemaining--;
     
     if (BurnTicksRemaining > 0)
@@ -661,15 +774,197 @@ simulated function PhysicsVolumeChange(PhysicsVolume NewVolume)
     }
 }
 
+// main consolidation function called by first timer
+function ConsolidateNearbyPatches()
+{
+    local DHIncendiarySubProjectile NearbyPatch;
+    local array<DHIncendiarySubProjectile> PatchesToAbsorb;
+    local array<DHIncendiarySubProjectile> SmallPatches, MediumPatches;
+    local float Distance;
+    local int i, TotalAbsorbed, MaxAbsorptions;
+
+    if (bHasConsolidated)
+    {
+        return;
+    }
+    
+    bHasConsolidated = true;
+
+    //Log("FIRE_CONSOLIDATION: starting consolidation check for patch at" @ Location @ "ConsolidationLevel:" @ ConsolidationLevel);
+
+    // check if we've reached maximum consolidation level
+    if (ConsolidationLevel >= MaxConsolidationLevel)
+    {
+        //Log("FIRE_CONSOLIDATION: patch already at maximum level" @ MaxConsolidationLevel @ ", skipping consolidation");
+        SetTimer(1.0, false);
+        return;
+    }
+
+    // find ALL nearby fire patches from ANY molotov (not just same explosion)
+    foreach RadiusActors(class'DHIncendiarySubProjectile', NearbyPatch, ConsolidationRadius, Location)
+    {
+        if (NearbyPatch != self && 
+            !NearbyPatch.bHasConsolidated && 
+            NearbyPatch.BurnTicksRemaining > 0)
+        {
+            Distance = VSize(NearbyPatch.Location - Location);
+            
+            // only absorb patches that are very close
+            if (Distance < ConsolidationRadius * 0.7)
+            {
+                // check if this is a cross molotov interaction
+                if (NearbyPatch.Instigator != self.Instigator || 
+                    Abs(NearbyPatch.BurnTicksRemaining - self.BurnTicksRemaining) > 5)
+                {
+                    //Log("FIRE_CONSOLIDATION: found cross patch - Level" @ NearbyPatch.ConsolidationLevel @ "at distance" @ Distance);
+                }
+                else
+                {
+                    //Log("FIRE_CONSOLIDATION: found own molotov patch - Level" @ NearbyPatch.ConsolidationLevel @ "at distance" @ Distance);
+                }
+
+                // categorize patches by size for selection
+                if (NearbyPatch.ConsolidationLevel == 1)
+                {
+                    SmallPatches[SmallPatches.Length] = NearbyPatch;
+                }
+                else if (NearbyPatch.ConsolidationLevel <= 3)
+                {
+                    MediumPatches[MediumPatches.Length] = NearbyPatch;
+                }
+                // don't absorb large patches (Level 4+), let them stay independent
+            }
+        }
+    }
+
+    // 
+    MaxAbsorptions = GetMaxAbsorptionsForLevel(ConsolidationLevel);
+    TotalAbsorbed = 0;
+    
+    // smart absorption priority
+    for (i = 0; i < SmallPatches.Length && TotalAbsorbed < MaxAbsorptions; i++)
+    {
+        if (SmallPatches[i] != none && SmallPatches[i].BurnTicksRemaining > 0)
+        {
+            PatchesToAbsorb[PatchesToAbsorb.Length] = SmallPatches[i];
+            TotalAbsorbed++;
+        }
+    }
+    
+    if (ConsolidationLevel >= 3)
+    {
+        for (i = 0; i < MediumPatches.Length && TotalAbsorbed < MaxAbsorptions; i++)
+        {
+            if (MediumPatches[i] != none && MediumPatches[i].BurnTicksRemaining > 0)
+            {
+                PatchesToAbsorb[PatchesToAbsorb.Length] = MediumPatches[i];
+                TotalAbsorbed++;
+            }
+        }
+    }
+
+    // process absorptions with enhanced cross molotov handling
+    for (i = 0; i < PatchesToAbsorb.Length; i++)
+    {
+        if (PatchesToAbsorb[i] != none)
+        {
+            AbsorbFirePatchEnhanced(PatchesToAbsorb[i]);
+        }
+    }
+
+    if (TotalAbsorbed > 0)
+    {
+        ConsolidationLevel = FMin(ConsolidationLevel + TotalAbsorbed, MaxConsolidationLevel);
+        
+        // enhanced damage scaling for cross molotov interactions
+        Damage = default.Damage * (0.9 + (ConsolidationLevel * 0.1));
+        DamageRadius = default.DamageRadius * (0.95 + (ConsolidationLevel * 0.05));
+        
+        // cross molotov bonus: extend burn time more when absorbing older patches
+        BurnTicksRemaining = default.BurnTicksRemaining + (TotalAbsorbed * 4); // increased from 3
+        
+       //Log("FIRE_CONSOLIDATION: Absorbed" @ TotalAbsorbed @ "patches (including cross molotov). New level:" @ ConsolidationLevel);
+        
+        if (Level.NetMode != NM_DedicatedServer)
+        {
+            if (FlameInstance != none)
+            {
+                FlameInstance.Destroy();
+            }
+            SpawnScaledFlameEffect();
+        }
+    }
+
+    SetTimer(1.0, false);
+}
+
+// helper function to determine absorption limits per level
+function int GetMaxAbsorptionsForLevel(int CurrentLevel)
+{
+    switch (CurrentLevel)
+    {
+        case 1: // small patches can absorb 1-2 patches to become medium
+            return 2;
+        case 2: // small to medium can absorb 1-3 more
+            return 3; // increased from 2
+        case 3: // medium patches can absorb 1-2 patches to become large
+            return 2;
+        case 4: // medium to large can absorb 1-2 more 
+            return 2;
+        case 5: // large patches can absorb 1 more to become max
+            return 1;
+        default: // level 6+ can't absorb anymore
+            return 0;
+    }
+}
+
+// enhanced absorption function that handles cross molotov interactions
+function AbsorbFirePatchEnhanced(DHIncendiarySubProjectile OtherPatch)
+{
+    local bool bCrossMolotovInteraction;
+    local float BurnTimeBonus;
+    local string InteractionType;
+
+    if (OtherPatch != none)
+    {
+        // detect cross molotov interaction
+        bCrossMolotovInteraction = (OtherPatch.Instigator != self.Instigator) || 
+                                  (Abs(OtherPatch.BurnTicksRemaining - self.BurnTicksRemaining) > 5);
+
+        // mark absorbed patch
+        OtherPatch.bHasConsolidated = true;
+        AbsorbedPatches[AbsorbedPatches.Length] = OtherPatch;
+        
+        // enhanced burn time calculation for cross-molotov interactions
+        if (bCrossMolotovInteraction)
+        {
+            BurnTimeBonus = OtherPatch.BurnTicksRemaining * 0.75; // 75% of remaining time for cross molotov
+            InteractionType = "CROSS-MOLOTOV";
+            //Log("FIRE_CONSOLIDATION: cross absorption. bonus burn time:" @ BurnTimeBonus);
+        }
+        else
+        {
+            BurnTimeBonus = OtherPatch.BurnTicksRemaining * 0.5; // 50% for same-molotov
+            InteractionType = "same-molotov";
+        }
+        
+        BurnTicksRemaining += BurnTimeBonus;
+        
+        // 
+        //Log("FIRE_CONSOLIDATION: absorbing" @ InteractionType @ "patch with" @ OtherPatch.BurnTicksRemaining @ "ticks remaining, bonus:" @ BurnTimeBonus);
+        
+        OtherPatch.Destroy();
+    }
+}
+
 defaultproperties
 {
     bNetTemporary=false
     bBlockHitPointTraces=false
     LifeSpan=30.0
 
-    // damage
-    // testing v2, new values, damage class changed to new logic to avoid bOnFire shenanigans
-    Damage=20.0
+    // damage and radius
+    Damage=25.0
     DamageRadius=100.0
     MyDamageType=class'DHMolotovFirePatchDamageType'
 
@@ -697,4 +992,11 @@ defaultproperties
     // LightRadius=70.0
     // LightHue=10
     // LightSaturation=255
+
+    FlameEffectScale=1.0
+    ConsolidationLevel=1
+    ConsolidationRadius=50.0        // increased from 45.0 to allow slightly more consolidation
+    MaxConsolidationLevel=6         // how many patches to be absorbed max
+    ConsolidationDelay=0.75
+    bHasConsolidated=false
 }

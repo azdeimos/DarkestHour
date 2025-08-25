@@ -38,6 +38,9 @@ var     sound           WaterHitSound;
 var         class<Emitter> ProjectileTrailEffect;
 var private Emitter        ProjectileTrail;
 
+// explode destroy check
+var bool bHasExploded; // prevents multiple explosions
+
 replication
 {
     // Variables the server will replicate to clients when this actor is 1st replicated
@@ -387,10 +390,25 @@ simulated function SpawnEffects(Vector HitLocation, Vector HitNormal)
 
 simulated function Explode(Vector HitLocation, Vector HitNormal)
 {
+    // prevent multiple explosions. trying to work around projectile refiring explosion multiple times in cases and not properly destroying 
+    if (bHasExploded)
+    {
+        return;
+    }
+    
+    bHasExploded = true;
+    
     if (!bDud)
     {
+        // spawn effects first
+        SpawnEffects(HitLocation, HitNormal);
+        
+        // then explode
         BlowUp(HitLocation);
     }
+    
+    // destroy immediately after effects are spawned
+    Destroy();
 }
 
 function BlowUp(Vector HitLocation)

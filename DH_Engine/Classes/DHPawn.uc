@@ -414,7 +414,8 @@ simulated function Tick(float DeltaTime)
 
     // v3 accumulator 
     if (bMolotovOnFire)
-{
+    {
+        
     MolotovBurnAccumulator += DeltaTime;
     while (MolotovBurnAccumulator >= 1.0)
     {
@@ -7490,10 +7491,11 @@ simulated function ClientExitATRotation()
 // v3, updating for accumulator 
 function IgniteFromMolotov(Controller Instigator, float BurnDuration, float PatchBurnDamage)
 {
-    local float MinBurn, MaxBurn;
+    local float MinBurn, MaxBurn, BurnMultiplier;
 
+    // min and max burn damage per tick for bMolotovOnFire
     MinBurn = 5.0;
-    MaxBurn = 20.0;
+    MaxBurn = 25.0;
     
     // Log("IGNITION_ATTEMPT: Player" @ self @ "BurnDuration:" @ BurnDuration @ "PatchBurnDamage:" @ PatchBurnDamage @ "Current bMolotovOnFire:" @ bMolotovOnFire);
 
@@ -7501,9 +7503,28 @@ function IgniteFromMolotov(Controller Instigator, float BurnDuration, float Patc
     {
         bMolotovOnFire = true;
         MolotovBurnTimeLeft = BurnDuration;
-        MolotovBurnDamagePerTick = FClamp(PatchBurnDamage * 0.5, MinBurn, MaxBurn);
         
-       // Log("IGNITION_SUCCESS: Player" @ self @ "ignited! BurnTimeLeft:" @ MolotovBurnTimeLeft @ "DamagePerTick:" @ MolotovBurnDamagePerTick);
+        // enhanced burn damage calculation based on patch damage strength
+        if (PatchBurnDamage >= 20.0) // strong ignition from large consolidated patches
+        {
+            BurnMultiplier = 0.8;  // 80% of patch damage
+        }
+        else if (PatchBurnDamage >= 12.0) // medium ignition
+        {
+            BurnMultiplier = 0.7;  // 70% of patch damage
+        }
+        else if (PatchBurnDamage >= 6.0) // normal ignition
+        {
+            BurnMultiplier = 0.6;  // 60% of patch damage
+        }
+        else // weak ignition (edge hits, reduced damage)
+        {
+            BurnMultiplier = 0.4;  // 40% of patch damage
+        }
+        
+        MolotovBurnDamagePerTick = FClamp(PatchBurnDamage * BurnMultiplier, MinBurn, MaxBurn);
+        
+       //Log("BURN_IGNITION: PatchDamage:" @ PatchBurnDamage @ "Multiplier:" @ BurnMultiplier @ "BurnDamage:" @ MolotovBurnDamagePerTick);
         
         // Start FX ONCE when ignited
         if (Level.NetMode != NM_DedicatedServer)
@@ -7511,11 +7532,11 @@ function IgniteFromMolotov(Controller Instigator, float BurnDuration, float Patc
             if (!bBurnFXOn)
             {
                 StartBurnFX();
-              //  Log("IGNITION_FX: Started burn effects for" @ self);
+              //  Log("IGNITION_FX: started burn effects for" @ self);
             }
             else
             {
-               // Log("IGNITION_FX: Burn effects already active for" @ self);
+               // Log("IGNITION_FX: burn effects already active for" @ self);
             }
         }
         
